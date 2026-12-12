@@ -1,0 +1,104 @@
+#!/bin/bash
+# Copyright © 2026 the container-opengl contributors.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#   https://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+set -euo pipefail
+umask 077
+
+usage() {
+    cat <<'EOF'
+Usage: ./scripts/opengl-metal host-test | setup | check | bench | mesa
+       ./scripts/opengl-metal {tile|parity|server} [absolute-path-to-GGUF]
+
+host-test  Fetch the pinned DS4 sources and test Metal without a VM.
+setup      Build the guest tools and the ARM64 runtime image.
+check      Compare the Linux projections against CPU results using Metal.
+bench      Benchmark the projections through the bridge.
+mesa       Run the guest tests and benchmark with software OpenGL.
+tile       Compare one Qwen4 weight tile against CPU results.
+parity     Compare single-token and batched Qwen4 prefill.
+server     Serve Qwen4 at http://127.0.0.1:18080.
+
+All VM commands require running container services and the fork's CLI.
+Set CONTAINER_BIN to override .build/debug/container.
+EOF
+}
+
+die() { echo "opengl-metal: $*" >&2; exit 1; }
+mode=${1:-help}
+case "$mode" in
+    help|-h|--help) usage; exit 0 ;;
+    host-test|setup|check|bench|mesa) [[ $# == 1 ]] || die "Unexpected argument for $mode" ;;
+    tile|parity|server) [[ $# -le 2 ]] || die "Expected at most one GGUF path" ;;
+    *) usage >&2; exit 2 ;;
+esac
+
+root=$(cd "$(dirname "$0")/.." && pwd -P)
+revision=839e660a3afe59d64b965dfead35dceed17b719c
+cache="$root/.build/opengl-metal"
+ds4="$cache/ds4"
+bridge="$ds4/ds4-metal-bridge"
+launcher="$bridge/run.container-opengl"
+
+if [[ $mode != host-test ]]; then
+    cli=${CONTAINER_BIN:-"$root/.build/debug/container"}
+    [[ $cli == /* ]] || cli="$PWD/$cli"
+    [[ -x "$cli" ]] || die "Build this fork's CLI first or set CONTAINER_BIN to its executable path."
+    help=$("$cli" run --help)
+    [[ $help == *--opengl-metal* ]] || die "$cli does not support --opengl-metal. Use this fork's CLI."
+    "$cli" system status >/dev/null || die "Start container services before running $mode."
+    export CONTAINER_BIN="$cli"
+    export DS4_GL_RUNTIME_IMAGE="container-opengl-ds4:${revision:0:7}"
+    unset DS4_GL_RUNTIME_TAR
+    if [[ $mode != setup && ! -f "$bridge/linux-arm64/SHA256SUMS" ]]; then
+        die "Run ./scripts/opengl-metal setup first."
+    fi
+fi
+
+mkdir -p "$cache"
+work=$(mktemp -d "$cache/.tmp.XXXXXXXX")
+cleanup() { rm -rf -- "$work"; }
+trap cleanup EXIT
+
+# Publish the checkout only after the pinned revision has been fetched.
+if [[ ! -e "$ds4" && ! -L "$ds4" ]]; then
+    git init -q "$work/ds4"
+    git -C "$work/ds4" fetch --no-tags --depth=1 https://github.com/GiorgioOppo/ds4.git "$revision"
+    git -C "$work/ds4" checkout -q --detach "$revision"
+    echo '/ds4-metal-bridge/run.container-opengl' >> "$work/ds4/.git/info/exclude"
+    mv "$work/ds4" "$ds4"
+fi
+[[ ! -L "$ds4" && -d "$ds4/.git" && $(git -C "$ds4" rev-parse HEAD) == "$revision" ]] ||
+    die "Expected a dedicated DS4 checkout at $revision in $ds4."
+changes=$(git -C "$ds4" status --porcelain)
+[[ -z $changes ]] || die "Unexpected changes in $ds4. Move that directory aside and rerun setup."
+
+# Keep DS4's run script intact. Only the generated sibling uses the native CLI flag.
+cp "$bridge/run" "$work/run"
+(cd "$work" && patch -s -f -F 0 -p1 < "$root/scripts/opengl-metal.patch")
+bash -n "$work/run"
+chmod 700 "$work/run"
+mv "$work/run" "$launcher"
+
+if [[ $mode == setup ]]; then
+    "$bridge/run" build
+    mkdir "$work/runtime"
+    cp "$bridge/Dockerfile" "$work/runtime/"
+    "$cli" build -t "$DS4_GL_RUNTIME_IMAGE" "$work/runtime"
+else
+    # Forward termination signals directly to the bridge's cleanup handlers.
+    cleanup
+    trap - EXIT
+    exec "$launcher" "$@"
+fi

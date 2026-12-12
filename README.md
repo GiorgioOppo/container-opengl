@@ -1,7 +1,31 @@
 <h1>
   <img alt="Containerization logo" src="./assets/Containerization-Logo.png" width="70" valign="middle">
-  &nbsp;container
+  &nbsp;container-opengl
 </h1>
+
+This independent fork of [apple/container](https://github.com/apple/container) adds
+`container run --opengl-metal` for two DS4 OpenGL compute shaders on Apple silicon.
+Linux handles EGL and storage buffers. A local macOS helper runs the Q8_0 and BF16
+matrix projections on the GPU using Metal. Other workloads keep the upstream behavior.
+General OpenGL rendering and GPU passthrough are outside the scope of this fork.
+
+### Try the GPU bridge
+
+Install the [Apple Container services](#initial-install) and Xcode, then run these
+commands from the cloned fork. The GPU check works without a model.
+
+```bash
+container system start
+swift build --product container --disable-automatic-resolution
+./scripts/opengl-metal setup
+./scripts/opengl-metal check
+```
+
+The script uses the fork's local CLI. The official installer supplies the services
+and its own upstream CLI. See the [OpenGL and Metal guide](./docs/opengl-metal.md)
+for GPU verification, Qwen4, cache limits and the trust boundary.
+
+## About Apple Container
 
 `container` is a tool that you can use to create and run Linux containers as lightweight virtual machines on your Mac. It's written in Swift, and optimized for Apple silicon.
 

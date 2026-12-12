@@ -1,0 +1,9 @@
+--- a/run
++++ b/run
+@@ -178,5 +178,5 @@
+ start_host
+-common=(--rm -v "$sock:/run/ds4-metal.sock" -v "$tmp/driver:/ds4driver:ro" -e LD_PRELOAD=/ds4driver/libds4metal.so)
++common=(--rm --opengl-metal "$tmp")
+ verify_host() {
+     for ((i=0;i<50;i++)); do
+         if grep -Eq "$1" "$tmp/host.log"; then return 0; fi

@@ -1,5 +1,6 @@
 //===----------------------------------------------------------------------===//
 // Copyright © 2025-2026 Apple Inc. and the container project authors.
+// Modified in container-opengl to attach an opt-in DS4 Metal session.
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -44,6 +45,12 @@ extension Application {
         @OptionGroup(title: "Management options")
         var managementFlags: Flags.Management
 
+        @Option(
+            name: .customLong("opengl-metal"),
+            help: .init("Attach a private DS4 OpenGL compute session on Apple silicon (experimental, requires --rm and foreground mode)", valueName: "session-directory")
+        )
+        var openGLMetal: String?
+
         @OptionGroup(title: "Registry options")
         var registryFlags: Flags.Registry
 
@@ -63,6 +70,9 @@ extension Application {
         var arguments: [String] = []
 
         public func run() async throws {
+            let metal = try openGLMetal.map {
+                try OpenGLMetalSession(directory: $0, remove: managementFlags.remove, detach: managementFlags.detach)
+            }
             let containerSystemConfig: ContainerSystemConfig = try await ClientHealthCheck.loadContainerSystemConfig()
             var exitCode: Int32 = 127
             let id = Utility.createContainerID(name: self.managementFlags.name)
@@ -94,7 +104,7 @@ extension Application {
                 )
             }
 
-            let ck = try await Utility.containerConfigFromFlags(
+            var ck = try await Utility.containerConfigFromFlags(
                 id: id,
                 image: image,
                 arguments: arguments,
@@ -108,6 +118,7 @@ extension Application {
                 log: log
             )
 
+            try metal?.apply(to: &ck.0)
             progress.set(description: "Starting container")
 
             let options = ContainerCreateOptions(autoRemove: managementFlags.remove)

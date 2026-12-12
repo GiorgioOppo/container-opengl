@@ -22,6 +22,7 @@ test_results/
 *.zip
 *.o
 *.ext4
+*.[gG][gG][uU][fF]
 *.pkg
 *.swp
 
